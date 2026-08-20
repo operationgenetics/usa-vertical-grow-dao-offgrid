@@ -20,7 +20,12 @@ contract USAVerticalGrowDAO {
 
     string public constant FACILITY_LOCATION = "USA Vertical Grow & Off-Grid Infrastructure";
     string public constant CORE_MISSION = "Operate fully off-grid vertical agriculture systems using sustainable clean energy, advanced crop production, and absolute ecological preservation.";
+    
+    // Hardcoded Ethical & Animal Welfare Rules
     string public constant ANIMAL_WELFARE_RULE = "Strictly Prohibited: No animal killing, cruelty, or harm of any kind is permitted across any operations, facilities, or associated ventures under this DAO.";
+
+    // Hardcoded Whitelist of Approved Ingredients, Botanicals, and Animal Assets
+    string public constant APPROVED_ASSETS_MANIFEST = "Jackfruit, Sweet potatoes, Cutie oranges, Rice, Kale, Spinach, Avacados, Kiwis, Limes, Lemons, Pineapple, Ashwaganda, Lionsmane, Portobello, Shiitake mushroom, Egg laying hens, Irish moss/chondrus crispus, Wheat, Watermelon, Banana, Cantaloupe, Mango, Watergen/carbonation and alkalizer, Monk fruit, Almonds/equipment to make almond milk, Cherrys, Mandarins, Coconut, Pumpkin, Cinnamon, Ginger, Nutmeg, Cloves, Vanilla planifolia, Goats, Sheep, Potatos, Tomatoes, Cocao, Red seaweed, Chickpeas, Apples, Grapes, Onion, Garlic, Capsicum annuum plant, Pepper, Cucumbers, Parsley, Chives, Molasses, Nannochloropsis oceanica, Spirulina (Cyanobacteria), Long pepper (Pippali), Black pepper, Haritaki, Bibhitaki, Amla, Cumin, Fennel, Coriander, Ajwain (carom seed), Mustard seed, Rock salt (medicinally), Neem, Turmeric, Guduchi, Manjistha, Kutki, Aloe vera, Triphala, Giloy, Daruharidra, Sariva, Brahmi, Shankhpushpi, Vacha, Jatamansi, Tagara, Tulsi, Mandukaparni, Shatavari, Ghee-based herbal preparations, Bala, Vidari kand, Licorice, Vasaka, Haridra, Kantakari, Bharangi, Nirgundi, Shallaki, Guggulu, Eranda, Dashmoola group, Ashoka tree bark, Lodhra, Kumari, Sandalwood, Khadira, Arjuna bark, Punarnava, Bhringraj, Amalaki, Gokshura, Shyonaka, Patala, Agnimantha, Gambhari";
 
     string public pqcAlgorithmSuite = "Hybrid Falcon-512 / Dilithium3 + ECDSA secp256k1 with Biometric Template Binding";
     bool public isImmutable = false;
@@ -83,7 +88,7 @@ contract USAVerticalGrowDAO {
     function getEffectiveLPBalance(address member) public view returns (uint256) {
         MemberLPInfo memory info = memberLP[member];
         if (info.lastIssuanceMonth < _getCurrentMonth()) {
-            return 0; // Expired at month-end
+            return 0;
         }
         return info.balance;
     }
