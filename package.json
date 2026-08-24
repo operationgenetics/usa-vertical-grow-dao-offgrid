@@ -1,0 +1,28 @@
+{
+  "name": "usa-vertical-grow-dao-offgrid",
+  "version": "1.0.0",
+  "description": "**Foundry is a blazing fast, portable and modular toolkit for Ethereum application development written in Rust.**",
+  "main": "deploy.js",
+  "directories": {
+    "lib": "lib",
+    "test": "test"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/operationgenetics/usa-vertical-grow-dao-offgrid.git"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/operationgenetics/usa-vertical-grow-dao-offgrid/issues"
+  },
+  "homepage": "https://github.com/operationgenetics/usa-vertical-grow-dao-offgrid#readme",
+  "dependencies": {
+    "@walletconnect/ethereum-provider": "^2.23.10",
+    "ethers": "^6.17.0",
+    "qrcode-terminal": "^0.12.0"
+  }
+}
