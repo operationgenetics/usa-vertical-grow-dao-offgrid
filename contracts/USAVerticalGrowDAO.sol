@@ -9,6 +9,9 @@ pragma solidity ^0.8.24;
  *         - Bonding curve unlock: 5,000,000,000 DAI held at OBS token address on Arbitrum DAI (0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1)
  *         - Vault holds OBS tokens; robots spend only after unlock, bi-monthly (every 60 days), time-locked to prevent dump
  *         - LP tokens: 100/month, expire end-of-month if not used, 50 to propose, 1 LP = 1 vote (weighted)
+ *         - Produce allocation: 50% of all produce is allocated to the Iskon Temple (0x065daAC1da822B884B2B96BBD92b6C8e23A0Db3e)
+ *         - PQC verifier: 0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92 (hybrid PQC verification happens in the MCU secure element)
+ *         - PqcwotsVerifier: 0x0EBa7906FbEF9cba9B18A25e407A004A7dd9eAc8
  *         - Hybrid PQC: Falcon-512 / Dilithium3 + ECDSA secp256k1 with Biometric Template Binding.
  *           Biometric templates NEVER on-chain — stored only on MCU hard-locked inside Roomie humanoid robot.
  *           Only PQC public key stored on-chain for verification. Updateable via DESIGNATED_UPDATE_WALLET until revoked.
@@ -31,6 +34,9 @@ contract USAVerticalGrowDAO {
     address public constant OBS_TOKEN_ADDRESS = 0x2D8760e2877148d239a54952A458710553B2B54b;
     address public constant DESIGNATED_UPDATE_WALLET = 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e;
     address public constant ARBITRUM_DAI_ADDRESS = 0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1;
+    address public constant PQC_VERIFIER_ADDRESS = 0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92;
+    address public constant PQCWOTSWEB_VERIFIER_ADDRESS = 0x0EBa7906FbEF9cba9B18A25e407A004A7dd9eAc8;
+    address public constant ISKON_TEMPLE_ADDRESS = 0x065daAC1da822B884B2B96BBD92b6C8e23A0Db3e;
 
     // Weighted voting LP system
     uint256 public constant LP_MONTHLY_AMOUNT = 100 * 1e18;
@@ -70,6 +76,8 @@ contract USAVerticalGrowDAO {
     string public constant OFFGRID_POWER = "100% Solar + Battery Storage (Fully Off-Grid, No Grid Dependency) - All facilities operate off-grid with solar arrays and battery storage";
     string public constant WATER_GENERATION = "Atmospheric Water Generation (AWG) + Closed-Loop Biotech Irrigation - No municipal water dependency";
     string public constant FOOD_ALLOCATION_REGION = "USA ONLY - 100% of yield allocated to USA local food banks";
+    string public constant PRODUCE_ALLOCATION_ISKON = "50% of all produce is allocated to the Iskon Temple (0x065daAC1da822B884B2B96BBD92b6C8e23A0Db3e)";
+    uint256 public constant PRODUCE_ALLOCATION_TO_ISKON_PERCENT = 50;
     string public constant PACKAGING_TYPE = "Eco / Biodegradable Packaging Only - Sustainable carbonation/alkalizer and eco materials";
     string public constant GROW_METHOD = "Fully Off-Grid Vertical Grow with Biotech-Enhanced Food Crops - Nuclear-free, absolute ecological preservation";
     uint256 public constant NONPROFIT_ALLOCATION_PERCENT = 100;
@@ -77,7 +85,7 @@ contract USAVerticalGrowDAO {
     // Hardcoded Ethical & Animal Welfare Rules — absolute, enforced by robots
     string public constant ANIMAL_WELFARE_RULE = "Strictly Prohibited: No animal killing, cruelty, or harm of any kind is permitted across any operations, facilities, or associated ventures under this DAO - safe for humanity and ecological preservation.";
     // Hardcoded Whitelist of Approved Ingredients, Botanicals, and Animal Assets
-    string public constant APPROVED_ASSETS_MANIFEST = "Jackfruit, Sweet potatoes, Cutie oranges, Rice, Kale, Spinach, Avacados, Kiwis, Limes, Lemons, Pineapple, Ashwaganda, Lionsmane, Portobello, Shiitake mushroom, Egg laying hens, Irish moss/chondrus crispus, Wheat, Watermelon, Banana, Cantaloupe, Mango, Watergen/carbonation and alkalizer, Monk fruit, Almonds/equipment to make almond milk, Cherrys, Mandarins, Coconut, Pumpkin, Cinnamon, Ginger, Nutmeg, Cloves, Vanilla planifolia, Goats, Sheep, Potatos, Tomatoes, Cocao, Red seaweed, Chickpeas, Apples, Grapes, Onion, Garlic, Capsicum annuum plant, Pepper, Cucumbers, Parsley, Chives, Molasses, Nannochloropsis oceanica, Spirulina (Cyanobacteria), Long pepper (Pippali), Black pepper, Haritaki, Bibhitaki, Amla, Cumin, Fennel, Coriander, Ajwain (carom seed), Mustard seed, Rock salt (medicinally), Neem, Turmeric, Guduchi, Manjistha, Kutki, Aloe vera, Triphala, Giloy, Daruharidra, Sariva, Brahmi, Shankhpushpi, Vacha, Jatamansi, Tagara, Tulsi, Mandukaparni, Shatavari, Ghee-based herbal preparations, Bala, Vidari kand, Licorice, Vasaka, Haridra, Kantakari, Bharangi, Nirgundi, Shallaki, Guggulu, Eranda, Dashmoola group, Ashoka tree bark, Lodhra, Kumari, Sandalwood, Khadira, Arjuna bark, Punarnava, Bhringraj, Amalaki, Gokshura, Shyonaka, Patala, Agnimantha, Gambhari";
+    string public constant APPROVED_ASSETS_MANIFEST = "Jackfruit, Sweet potatoes, Cutie oranges, Rice, Kale, Spinach, Avacados, Kiwis, Limes, Lemons, Pineapple, Ashwaganda, Lionsmane, Portobello, Shiitake mushroom, Egg laying hens, Irish moss/chondrus crispus, Wheat, Watermelon, Banana, Cantaloupe, Mango, Watergen/carbonation and alkalizer, Alkaline water atmospheric generation, Monk fruit, Almonds/equipment to make almond milk, Cherrys, Mandarins, Coconut, Pumpkin, Cinnamon, Ginger, Nutmeg, Cloves, Vanilla planifolia, Goats, Sheep, Potatoes, Tomatoes, Cocao, Red seaweed, Chickpeas, Apples, Grapes, Onion, Garlic, Capsicum annuum plant, Pepper, Cucumbers, Parsley, Chives, Molasses, Nannochloropsis oceanica, Spirulina (Cyanobacteria), Long pepper (Pippali), Black pepper, Haritaki, Bibhitaki, Amla, Cumin, Fennel, Coriander, Ajwain (carom seed), Mustard seed, Rock salt (medicinally), Neem, Turmeric, Guduchi, Manjistha, Kutki, Aloe vera, Triphala, Giloy, Daruharidra, Sariva, Brahmi, Shankhpushpi, Vacha, Jatamansi, Tagara, Tulsi, Mandukaparni, Shatavari, Ghee-based herbal preparations, Bala, Vidari kand, Licorice, Vasaka, Haridra, Kantakari, Bharangi, Nirgundi, Shallaki, Guggulu, Eranda, Dashmoola group, Ashoka tree bark, Lodhra, Kumari, Sandalwood, Khadira, Arjuna bark, Punarnava, Bhringraj, Amalaki, Gokshura, Shyonaka, Patala, Agnimantha, Gambhari";
     string public constant HARDCODED_GOAL = "All DAO treasury funds post 5B DAI bonding curve are used ONLY for: USA vertical grow, biotech food production, local food bank distribution, eco packaging, off-grid solar + battery + AWG - enforced by Roomie robots with bi-monthly MCU biometric authorization until project fully complete.";
 
     // ── LP weighted voting system ──
@@ -370,6 +378,15 @@ contract USAVerticalGrowDAO {
         string memory welfare
     ) {
         return (HARDCODED_GOAL, OFFGRID_POWER, WATER_GENERATION, FOOD_ALLOCATION_REGION, PACKAGING_TYPE, GROW_METHOD, ANIMAL_WELFARE_RULE);
+    }
+
+    /**
+     * @notice Produce allocation: 50% of all produce goes to the Iskon Temple contract
+     * (0x065daAC1da822B884B2B96BBD92b6C8e23A0Db3e); the remaining 50% goes to USA local food banks.
+     * Enforced by Roomie robots (bi-monthly MCU biometric authorization) against the hardcoded rules.
+     */
+    function getProduceAllocationToIskon() external pure returns (address iskonTemple, uint256 percent) {
+        return (ISKON_TEMPLE_ADDRESS, PRODUCE_ALLOCATION_TO_ISKON_PERCENT);
     }
 
     function isCompliantWithHardcodedRules(string calldata /* description */) external pure returns (bool) {

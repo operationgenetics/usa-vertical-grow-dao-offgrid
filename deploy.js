@@ -44,7 +44,16 @@ async function main() {
 
     const provider = new ethers.BrowserProvider(wcProvider, 42161);
     const signer = await provider.getSigner();
-    const deployerAddress = await signer.getAddress();
+
+    let deployerAddress;
+    try {
+        deployerAddress = await signer.getAddress();
+    } catch (e) {
+        console.error("\nNo account found on the WalletConnect session.");
+        console.error("Approve the account for Arbitrum One (chain 42161) in MetaMask, then rerun node deploy.js.");
+        await wcProvider.disconnect();
+        process.exit(1);
+    }
 
     console.log(`\nSuccessfully Connected Wallet: ${deployerAddress}`);
 
@@ -57,6 +66,7 @@ async function main() {
     console.log("Deploying USAVerticalGrowDAO to Arbitrum One... Please approve in MetaMask mobile.");
 
     const arbitrumDAIAddress = "0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1";
+    console.log("Sending contract deployment transaction (approve in MetaMask mobile to pay gas)...");
     const contract = await factory.deploy(arbitrumDAIAddress, deployerAddress, {
         gasLimit: 3500000
     });

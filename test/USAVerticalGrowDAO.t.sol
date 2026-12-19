@@ -454,6 +454,18 @@ contract USAVerticalGrowDAOTest is Test {
         assertTrue(dao.getVaultOBSBalance() > 0, "vault not drained instantly - timed release enforced");
     }
 
+    // ── Iskon Temple 50% produce allocation + PQC verifier deployment constants ──
+    function test_IskonTemple50PercentAllocation() public view {
+        (address iskon, uint256 percent) = dao.getProduceAllocationToIskon();
+        assertEq(iskon, 0x065daAC1da822B884B2B96BBD92b6C8e23A0Db3e, "iskon temple address mismatch");
+        assertEq(percent, 50, "iskon must get 50% of produce");
+        assertEq(address(dao.ISKON_TEMPLE_ADDRESS()), iskon, "ISKON_TEMPLE_ADDRESS mismatch");
+        assertEq(dao.PRODUCE_ALLOCATION_TO_ISKON_PERCENT(), 50, "percent mismatch");
+        assertEq(address(dao.PQC_VERIFIER_ADDRESS()), 0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92, "PQC verifier address mismatch");
+        assertEq(address(dao.PQCWOTSWEB_VERIFIER_ADDRESS()), 0x0EBa7906FbEF9cba9B18A25e407A004A7dd9eAc8, "PqcwotsVerifier address mismatch");
+        assertTrue(_contains(dao.APPROVED_ASSETS_MANIFEST(), "Potatoes"), "manifest must include Potatoes");
+    }
+
     // helper to check substring
     function _contains(string memory haystack, string memory needle) internal pure returns (bool) {
         bytes memory h = bytes(haystack);
