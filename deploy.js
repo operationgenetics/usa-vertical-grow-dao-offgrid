@@ -12,14 +12,16 @@ if (!fs.existsSync(contractArtifactPath)) {
 const contractArtifact = JSON.parse(fs.readFileSync(contractArtifactPath, "utf8"));
 
 async function main() {
+    console.log("============================================");
+    console.log("USA Vertical Grow DAO - Arbitrum One Deploy");
+    console.log("============================================");
+    console.log("");
     console.log("Initializing WalletConnect session for Arbitrum One (Chain ID: 42161)...");
 
     const wcProvider = await EthereumProvider.init({
         projectId: "3a8170812b534d0ff9d794f19a901d64",
         chains: [42161],
-        rpcMap: {
-            42161: "https://arb1.arbitrum.io/rpc"
-        },
+        rpcMap: { 42161: "https://arb1.arbitrum.io/rpc" },
         metadata: {
             name: "USA Vertical Grow DAO Deployment",
             description: "Off-Grid PQC DAO Deployment on Arbitrum One",
@@ -31,31 +33,66 @@ async function main() {
 
     wcProvider.on("display_uri", (uri) => {
         console.log("\n==================================================================");
-        console.log("SCAN THIS QR CODE IN METAMASK MOBILE (Ensure network is Arbitrum One)");
+        console.log("SCAN THIS QR CODE IN METAMASK MOBILE (Arbitrum One / Chain ID 42161)");
         console.log("==================================================================\n");
         QRCode.generate(uri, { small: true }, (qr) => {
             console.log(qr);
         });
-        console.log(`\nDirect WalletConnect URI Link:\n${uri}\n`);
+        console.log("\nDirect WalletConnect URI Link:\n" + uri + "\n");
     });
 
     console.log("Connecting to WalletConnect relay network...");
     await wcProvider.connect();
+    console.log("WalletConnect session established.");
 
-    const provider = new ethers.BrowserProvider(wcProvider, 42161);
-    const signer = await provider.getSigner();
-
-    let deployerAddress;
+    // Request accounts
+    console.log("\nRequesting MetaMask account approval...");
+    console.log("IMPORTANT: Make sure MetaMask is on ARBITRUM ONE (Chain ID 42161) before approving.");
+    let addrs;
     try {
-        deployerAddress = await signer.getAddress();
+        addrs = await wcProvider.enable();
+        console.log("Accounts:", addrs);
     } catch (e) {
-        console.error("\nNo account found on the WalletConnect session.");
-        console.error("Approve the account for Arbitrum One (chain 42161) in MetaMask, then rerun node deploy.js.");
+        console.error("enable() failed:", e.message);
+        console.error("Ensure MetaMask is on Arbitrum One (42161) and approve the connection.");
         await wcProvider.disconnect();
         process.exit(1);
     }
 
-    console.log(`\nSuccessfully Connected Wallet: ${deployerAddress}`);
+    // Verify chain and get signer
+    console.log("\nVerifying chain is Arbitrum One (42161)...");
+    let signer, deployerAddress, chainId;
+    try {
+        const provider = new ethers.BrowserProvider(wcProvider, 42161);
+        signer = await provider.getSigner();
+        deployerAddress = await signer.getAddress();
+        const network = await provider.getNetwork();
+        chainId = Number(network.chainId);
+        console.log("Deployer address:", deployerAddress);
+        console.log("Chain ID detected:", chainId, "(expected: 42161)");
+
+        if (chainId !== 42161) {
+            console.error("FATAL: MetaMask is on chain", chainId, ", not Arbitrum One (42161).");
+            console.error("Switch MetaMask to Arbitrum One (RPC https://arb1.arbitrum.io/rpc, Chain ID 42161), then rerun node deploy.js.");
+            await wcProvider.disconnect();
+            process.exit(1);
+        }
+        console.log("Confirmed: On Arbitrum One (42161).");
+    } catch (e) {
+        console.error("Could not verify chain or get signer:", e.message);
+        console.error("Ensure MetaMask is on Arbitrum One (42161) before scanning.");
+        await wcProvider.disconnect();
+        process.exit(1);
+    }
+
+    // Hardcoded deployment parameters (no user input needed)
+    const arbitrumDAIAddress = "0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1";
+    const gasLimit = 5000000; // paid in Arbitrum One ETH
+
+    console.log("\nDeploying USAVerticalGrowDAO to Arbitrum One...");
+    console.log("Hardcoded gas limit:", gasLimit, "(paid in Arbitrum One ETH)");
+    console.log("Hardcoded constructor args: arbitrumDAI =", arbitrumDAIAddress, ", admin =", deployerAddress);
+    console.log("\nSending contract deployment transaction (approve gas payment in MetaMask)...");
 
     const factory = new ethers.ContractFactory(
         contractArtifact.abi,
@@ -63,31 +100,33 @@ async function main() {
         signer
     );
 
-    console.log("Deploying USAVerticalGrowDAO to Arbitrum One... Please approve in MetaMask mobile.");
-
-    const arbitrumDAIAddress = "0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1";
-    console.log("Sending contract deployment transaction (approve in MetaMask mobile to pay gas)...");
-    const contract = await factory.deploy(arbitrumDAIAddress, deployerAddress, {
-        gasLimit: 3500000
-    });
+    const contract = await factory.deploy(arbitrumDAIAddress, deployerAddress, { gasLimit });
 
     const txResponse = contract.deploymentTransaction();
-    console.log(`Transaction Broadcasted! Hash: ${txResponse.hash}`);
+    console.log("Transaction Hash:", txResponse.hash);
     console.log("Waiting for block confirmation on Arbitrum One...");
 
     await contract.waitForDeployment();
     const contractAddress = await contract.getAddress();
 
-    console.log(`\n==========================================`);
-    console.log(`Deployment Successful on Arbitrum One!`);
-    console.log(`USAVerticalGrowDAO Address: ${contractAddress}`);
-    console.log(`==========================================\n`);
+    console.log("\n============================================");
+    console.log("Deployment Successful on Arbitrum One!");
+    console.log("USAVerticalGrowDAO Address:", contractAddress);
+    console.log("============================================\n");
+    console.log("Hardcoded in contract:");
+    console.log("  OBS token:           0x2D8760e2877148d239a54952A458710553B2B54b");
+    console.log("  PqcwotsVerifier:     0x0EBa7906FbEF9cba9B18A25e407A004A7dd9eAc8");
+    console.log("  PQC verifier:        0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92");
+    console.log("  Iskon Temple (50%):  0x065daAC1da822B884B2B96BBD92b6C8e23A0Db3e");
+    console.log("  Update wallet:       0xaF570ce3b32D765b1236635B0f541a7487A1fB8e");
+    console.log("  Arbitrum DAI:        0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1");
+    console.log("");
 
     await wcProvider.disconnect();
     process.exit(0);
 }
 
 main().catch((error) => {
-    console.error("\nDeployment failed:", error);
+    console.error("Deployment failed:", error);
     process.exit(1);
 });
