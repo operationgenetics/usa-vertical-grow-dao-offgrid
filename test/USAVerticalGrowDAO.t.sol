@@ -96,7 +96,7 @@ contract USAVerticalGrowDAOTest is Test {
     }
 
     function daoObsAddress() internal pure returns (address) {
-        return 0x2D8760e2877148d239a54952A458710553B2B54b;
+        return 0x57f77AeD5605Be539C055A56fB267D38d794Ec4A;
     }
 
     // ── 1. OBS token connectivity + bonding curve 5B DAI ──
@@ -196,6 +196,81 @@ contract USAVerticalGrowDAOTest is Test {
         vm.prank(user1);
         vm.expectRevert("Already claimed for this month");
         dao.claimMonthlyLP();
+    }
+
+    // ── 2b. Governance event ABI: topics + positional layout used by indexers ──
+    // The recovered ABI previously missed these events, so the feed showed raw Event_<topic0>.
+    // These tests pin the topic0 hashes and the exact positional layout of the emitted logs.
+    function test_GovernanceEventSignatures() public pure {
+        // 0x6c98a8c9 = ProposalCreated(uint256 indexed proposalId, address indexed proposer, string description, uint256 deadline, uint256 costPaid)
+        assertEq(
+            bytes4(keccak256("ProposalCreated(uint256,address,string,uint256,uint256)")),
+            bytes4(0x6c98a8c9),
+            "ProposalCreated topic0 mismatch"
+        );
+        // 0x7c2de587 = Voted(uint256 indexed proposalId, address indexed voter, bool support, uint256 weight)
+        assertEq(bytes4(keccak256("Voted(uint256,address,bool,uint256)")), bytes4(0x7c2de587), "Voted topic0 mismatch");
+        // 0x35facf78 = createProposal(string,uint256) - resolves Unresolved_35facf78(uint256,uint256)
+        assertEq(
+            bytes4(keccak256("createProposal(string,uint256)")), bytes4(0x35facf78), "createProposal selector mismatch"
+        );
+    }
+
+    function test_ProposalCreatedEventLayout() public {
+        vm.prank(user1);
+        dao.joinDAO();
+
+        vm.recordLogs();
+        vm.prank(user1);
+        dao.createProposal("layout check", 3);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        Vm.Log memory log = _findLog(logs, keccak256("ProposalCreated(uint256,address,string,uint256,uint256)"));
+        assertEq(log.topics.length, 3, "ProposalCreated topic count");
+        assertEq(
+            log.topics[0],
+            keccak256("ProposalCreated(uint256,address,string,uint256,uint256)"),
+            "ProposalCreated topic0"
+        );
+        assertEq(log.topics[1], bytes32(uint256(1)), "topic1 must be indexed proposalId");
+        assertEq(log.topics[2], bytes32(uint256(uint160(user1))), "topic2 must be indexed proposer");
+
+        (string memory description, uint256 deadline, uint256 costPaid) =
+            abi.decode(log.data, (string, uint256, uint256));
+        assertEq(description, "layout check", "data[0] description");
+        assertEq(deadline, block.timestamp + 3 days, "data[1] deadline");
+        assertEq(costPaid, 50 * 1e18, "data[2] costPaid");
+    }
+
+    function test_VotedEventLayout() public {
+        vm.prank(user1);
+        dao.joinDAO();
+        vm.prank(user1);
+        dao.createProposal("vote layout", 3);
+
+        vm.recordLogs();
+        vm.prank(user1);
+        dao.vote(1, true);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        Vm.Log memory log = _findLog(logs, keccak256("Voted(uint256,address,bool,uint256)"));
+        assertEq(log.topics.length, 3, "Voted topic count");
+        assertEq(log.topics[0], keccak256("Voted(uint256,address,bool,uint256)"), "Voted topic0");
+        assertEq(log.topics[1], bytes32(uint256(1)), "topic1 must be indexed proposalId");
+        assertEq(log.topics[2], bytes32(uint256(uint160(user1))), "topic2 must be indexed voter");
+
+        (bool support, uint256 weight) = abi.decode(log.data, (bool, uint256));
+        assertTrue(support, "data[0] support");
+        assertEq(weight, 50 * 1e18, "data[1] weight (100 issued - 50 proposal cost)");
+    }
+
+    function _findLog(Vm.Log[] memory logs, bytes32 topic0) internal pure returns (Vm.Log memory) {
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (logs[i].topics.length > 0 && logs[i].topics[0] == topic0) {
+                return logs[i];
+            }
+        }
+        revert("event log not found");
     }
 
     // ── 3. Hybrid PQC security + designated wallet + biometric MCU model ──
@@ -462,7 +537,11 @@ contract USAVerticalGrowDAOTest is Test {
         assertEq(address(dao.ISKON_TEMPLE_ADDRESS()), iskon, "ISKON_TEMPLE_ADDRESS mismatch");
         assertEq(dao.PRODUCE_ALLOCATION_TO_ISKON_PERCENT(), 50, "percent mismatch");
         assertEq(address(dao.PQC_VERIFIER_ADDRESS()), 0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92, "PQC verifier address mismatch");
-        assertEq(address(dao.PQCWOTSWEB_VERIFIER_ADDRESS()), 0x0EBa7906FbEF9cba9B18A25e407A004A7dd9eAc8, "PqcwotsVerifier address mismatch");
+        assertEq(
+            address(dao.PQCWOTSWEB_VERIFIER_ADDRESS()),
+            0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588,
+            "PqcwotsVerifier address mismatch"
+        );
         assertTrue(_contains(dao.APPROVED_ASSETS_MANIFEST(), "Potatoes"), "manifest must include Potatoes");
     }
 

@@ -5,13 +5,13 @@ pragma solidity ^0.8.24;
  * @title USAVerticalGrowDAO - Off-Grid Vertical Grow DAO with Hybrid PQC + Roomie Humanoid Robot Enforcement
  * @notice Fully off-grid DAO on Arbitrum One governing USA vertical grow, biotech food, solar + battery + AWG,
  *         eco packaging, and 100% USA allocation to local food banks.
- *         - OBS token: 0x2D8760e2877148d239a54952A458710553B2B54b
+ *         - OBS token: 0x57f77AeD5605Be539C055A56fB267D38d794Ec4A
  *         - Bonding curve unlock: 5,000,000,000 DAI held at OBS token address on Arbitrum DAI (0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1)
  *         - Vault holds OBS tokens; robots spend only after unlock, bi-monthly (every 60 days), time-locked to prevent dump
  *         - LP tokens: 100/month, expire end-of-month if not used, 50 to propose, 1 LP = 1 vote (weighted)
  *         - Produce allocation: 50% of all produce is allocated to the Iskon Temple (0x065daAC1da822B884B2B96BBD92b6C8e23A0Db3e)
  *         - PQC verifier: 0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92 (hybrid PQC verification happens in the MCU secure element)
- *         - PqcwotsVerifier: 0x0EBa7906FbEF9cba9B18A25e407A004A7dd9eAc8
+ *         - PqcwotsVerifier: 0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588
  *         - Hybrid PQC: Falcon-512 / Dilithium3 + ECDSA secp256k1 with Biometric Template Binding.
  *           Biometric templates NEVER on-chain — stored only on MCU hard-locked inside Roomie humanoid robot.
  *           Only PQC public key stored on-chain for verification. Updateable via DESIGNATED_UPDATE_WALLET until revoked.
@@ -31,11 +31,11 @@ interface IERC20 {
 contract USAVerticalGrowDAO {
     // ── Core constants — immutable deployment facts ──
     uint256 public constant THRESHOLD_DAI = 5_000_000_000 * 1e18;
-    address public constant OBS_TOKEN_ADDRESS = 0x2D8760e2877148d239a54952A458710553B2B54b;
+    address public constant OBS_TOKEN_ADDRESS = 0x57f77AeD5605Be539C055A56fB267D38d794Ec4A;
     address public constant DESIGNATED_UPDATE_WALLET = 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e;
     address public constant ARBITRUM_DAI_ADDRESS = 0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1;
     address public constant PQC_VERIFIER_ADDRESS = 0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92;
-    address public constant PQCWOTSWEB_VERIFIER_ADDRESS = 0x0EBa7906FbEF9cba9B18A25e407A004A7dd9eAc8;
+    address public constant PQCWOTSWEB_VERIFIER_ADDRESS = 0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588;
     address public constant ISKON_TEMPLE_ADDRESS = 0x065daAC1da822B884B2B96BBD92b6C8e23A0Db3e;
 
     // Weighted voting LP system

@@ -31,6 +31,18 @@ async function main() {
         showQrModal: false
     });
 
+    // Work around @walletconnect/ethereum-provider v2.23.x: a chainChanged
+    // session event during connect calls switchEthereumChain() before the
+    // universal provider has initialized its RPC providers, crashing with
+    // "Cannot read properties of undefined (reading 'request')".
+    // MetaMask Mobile also does not support wallet_switchEthereumChain over
+    // WalletConnect. Track the chain locally and validate it explicitly below.
+    wcProvider.setChainId = function (chain) {
+        if (typeof chain === "string" && chain.startsWith("eip155:")) {
+            this.chainId = Number(chain.split(":")[1]);
+        }
+    };
+
     wcProvider.on("display_uri", (uri) => {
         console.log("\n==================================================================");
         console.log("SCAN THIS QR CODE IN METAMASK MOBILE (Arbitrum One / Chain ID 42161)");
@@ -63,12 +75,7 @@ async function main() {
     console.log("\nVerifying chain is Arbitrum One (42161)...");
     let signer, deployerAddress, chainId;
     try {
-        const provider = new ethers.BrowserProvider(wcProvider, 42161);
-        signer = await provider.getSigner();
-        deployerAddress = await signer.getAddress();
-        const network = await provider.getNetwork();
-        chainId = Number(network.chainId);
-        console.log("Deployer address:", deployerAddress);
+        chainId = Number(await wcProvider.request({ method: "eth_chainId" }));
         console.log("Chain ID detected:", chainId, "(expected: 42161)");
 
         if (chainId !== 42161) {
@@ -78,6 +85,11 @@ async function main() {
             process.exit(1);
         }
         console.log("Confirmed: On Arbitrum One (42161).");
+
+        const provider = new ethers.BrowserProvider(wcProvider);
+        signer = await provider.getSigner();
+        deployerAddress = await signer.getAddress();
+        console.log("Deployer address:", deployerAddress);
     } catch (e) {
         console.error("Could not verify chain or get signer:", e.message);
         console.error("Ensure MetaMask is on Arbitrum One (42161) before scanning.");
@@ -114,8 +126,8 @@ async function main() {
     console.log("USAVerticalGrowDAO Address:", contractAddress);
     console.log("============================================\n");
     console.log("Hardcoded in contract:");
-    console.log("  OBS token:           0x2D8760e2877148d239a54952A458710553B2B54b");
-    console.log("  PqcwotsVerifier:     0x0EBa7906FbEF9cba9B18A25e407A004A7dd9eAc8");
+    console.log("  OBS token:           0x57f77AeD5605Be539C055A56fB267D38d794Ec4A");
+    console.log("  PqcwotsVerifier:     0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588");
     console.log("  PQC verifier:        0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92");
     console.log("  Iskon Temple (50%):  0x065daAC1da822B884B2B96BBD92b6C8e23A0Db3e");
     console.log("  Update wallet:       0xaF570ce3b32D765b1236635B0f541a7487A1fB8e");
