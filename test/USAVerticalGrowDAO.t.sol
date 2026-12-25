@@ -432,10 +432,17 @@ contract USAVerticalGrowDAOTest is Test {
         vm.prank(roomieBot);
         vm.expectRevert("Treasury locked: 5B DAI bonding curve threshold not met");
         dao.authorizeBimonthlySpending(recipient, 10_000 * 1e18, "milestone");
-        // Unlock then works
+        // Unlock then works (with on-chain PQC proof verification)
         dai.mint(dao.OBS_TOKEN_ADDRESS(), 5_000_000_000 * 1e18);
+        bytes memory sig = hex"aabbcc";
+        bytes32 digest = dao.getRobotSpendAuthDigest(recipient, 10_000 * 1e18, "milestone with PQC proof");
+        vm.mockCall(
+            dao.PQC_WOTS_VERIFIER(),
+            abi.encodeWithSignature("verify(bytes32,bytes,bytes)", digest, sig, key),
+            abi.encode(true)
+        );
         vm.prank(roomieBot);
-        dao.authorizeBimonthlySpendingWithPqcProof(recipient, 10_000 * 1e18, "milestone with PQC proof", hex"aabbcc");
+        dao.authorizeBimonthlySpendingWithPqcProof(recipient, 10_000 * 1e18, "milestone with PQC proof", sig);
         assertEq(obs.balanceOf(recipient), 10_000 * 1e18);
     }
 
@@ -536,7 +543,7 @@ contract USAVerticalGrowDAOTest is Test {
         assertEq(percent, 50, "iskon must get 50% of produce");
         assertEq(address(dao.ISKON_TEMPLE_ADDRESS()), iskon, "ISKON_TEMPLE_ADDRESS mismatch");
         assertEq(dao.PRODUCE_ALLOCATION_TO_ISKON_PERCENT(), 50, "percent mismatch");
-        assertEq(address(dao.PQC_VERIFIER_ADDRESS()), 0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92, "PQC verifier address mismatch");
+        assertEq(address(dao.PQC_VERIFIER_ADDRESS()), 0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588, "PQC verifier address mismatch");
         assertEq(
             address(dao.PQCWOTSWEB_VERIFIER_ADDRESS()),
             0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588,

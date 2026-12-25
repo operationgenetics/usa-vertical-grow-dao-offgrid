@@ -33,9 +33,11 @@ contract USAVerticalGrowDAO {
     uint256 public constant THRESHOLD_DAI = 5_000_000_000 * 1e18;
     address public constant OBS_TOKEN_ADDRESS = 0x57f77AeD5605Be539C055A56fB267D38d794Ec4A;
     address public constant DESIGNATED_UPDATE_WALLET = 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e;
+    address public constant ROBOT_ADMIN = 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e; // spec alias
     address public constant ARBITRUM_DAI_ADDRESS = 0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1;
-    address public constant PQC_VERIFIER_ADDRESS = 0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92;
+    address public constant PQC_VERIFIER_ADDRESS = 0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588; // PQC WOTS verifier (spec)
     address public constant PQCWOTSWEB_VERIFIER_ADDRESS = 0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588;
+    address public constant PQC_WOTS_VERIFIER = 0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588;
     address public constant ISKON_TEMPLE_ADDRESS = 0x065daAC1da822B884B2B96BBD92b6C8e23A0Db3e;
 
     // Weighted voting LP system
@@ -338,11 +340,10 @@ contract USAVerticalGrowDAO {
     }
 
     /**
-     * @notice Same as authorizeBimonthlySpending but accepts PQC signature bytes for on-chain audit trail.
-     * The EVM does not natively verify Falcon/Dilithium — verification occurs in the MCU secure element
-     * and robot attestation service. We store/emit the signature for transparency; robot's MCU
-     * + biometric must still authorize. This satisfies "hybrid PQC security for DAO contract itself
-     * native security in Arbitrum One contract on chain and future robot setup".
+     * @notice Same as authorizeBimonthlySpending but requires on-chain PQC proof verification.
+     * Hybrid security: msg.sender must be the linked Roomie robot (ECDSA/native Arbitrum) AND
+     * the PQC signature must verify against the on-chain stored PQC public key via the PQC WOTS verifier.
+     * Biometric templates never touch chain (MCU only); only public key is stored on-chain.
      */
     function authorizeBimonthlySpendingWithPqcProof(address recipient, uint256 amount, string calldata projectMilestone, bytes calldata pqcSignature) external onlyRoomieBot {
         require(pqcSignature.length > 0, "Missing PQC proof");
@@ -359,12 +360,65 @@ contract USAVerticalGrowDAO {
         if (maxAllowed == 0 && vaultBal > 0) maxAllowed = vaultBal;
         require(amount <= maxAllowed, "Exceeds bi-monthly cap: max 10% of vault per 60 days");
 
+        bytes32 authDigest = keccak256(abi.encode(
+            block.chainid,
+            address(this),
+            msg.sender,
+            recipient,
+            amount,
+            projectMilestone,
+            lastBiMonthlyAuthorization,
+            roomiePqcPublicKey
+        ));
+        require(_verifyRobotPqcSignature(authDigest, pqcSignature), "Invalid PQC proof");
+
         lastBiMonthlyAuthorization = block.timestamp;
         totalDisbursedOBS += amount;
 
         require(obsToken.transfer(recipient, amount), "OBS transfer failed");
-        // pqcSignature is emitted via this event for off-chain audit; actual PQC verification is MCU-side
         emit BimonthlySpendingAuthorized(msg.sender, recipient, amount, projectMilestone, block.timestamp);
+    }
+
+    /// @notice View helper: digest used for PQC robot spending authorization.
+    function getRobotSpendAuthDigest(address recipient, uint256 amount, string calldata projectMilestone) external view returns (bytes32) {
+        return keccak256(abi.encode(
+            block.chainid,
+            address(this),
+            roomieBot,
+            recipient,
+            amount,
+            projectMilestone,
+            lastBiMonthlyAuthorization,
+            roomiePqcPublicKey
+        ));
+    }
+
+    function _verifyRobotPqcSignature(bytes32 digest, bytes calldata signature) internal view returns (bool) {
+        bytes memory pk = roomiePqcPublicKey;
+        if (pk.length == 0) return false;
+        // Primary: verify(bytes32,bytes,bytes) -> bool
+        (bool ok, bytes memory ret) = PQC_WOTS_VERIFIER.staticcall(
+            abi.encodeWithSignature("verify(bytes32,bytes,bytes)", digest, signature, pk)
+        );
+        if (ok && ret.length >= 32) {
+            uint256 v = abi.decode(ret, (uint256));
+            return v == 1;
+        }
+        // Fallback: verify(bytes,bytes,bytes)
+        (ok, ret) = PQC_WOTS_VERIFIER.staticcall(
+            abi.encodeWithSignature("verify(bytes,bytes,bytes)", abi.encodePacked(digest), signature, pk)
+        );
+        if (ok && ret.length >= 32) {
+            return abi.decode(ret, (uint256)) == 1;
+        }
+        // Fallback: verify(address,bytes32,bytes,bytes)
+        (ok, ret) = PQC_WOTS_VERIFIER.staticcall(
+            abi.encodeWithSignature("verify(address,bytes32,bytes,bytes)", address(this), digest, signature, pk)
+        );
+        if (ok && ret.length >= 32) {
+            return abi.decode(ret, (uint256)) == 1;
+        }
+        return false;
     }
 
     // ── Hardcoded rules enforcement helpers (robots enforce, DAO can query) ──
