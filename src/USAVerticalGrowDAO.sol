@@ -5,21 +5,15 @@ pragma solidity ^0.8.24;
  * @title USAVerticalGrowDAO - Off-Grid Vertical Grow DAO with Hybrid PQC + Roomie Humanoid Robot Enforcement
  * @notice Fully off-grid DAO on Arbitrum One governing USA vertical grow, biotech food, solar + battery + AWG,
  *         eco packaging, and 100% USA allocation to local food banks.
- *         - OBS token: 0x57f77AeD5605Be539C055A56fB267D38d794Ec4A
- *         - Bonding curve unlock: 5,000,000,000 DAI held at OBS token address on Arbitrum DAI (0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1)
- *         - Vault holds OBS tokens; robots spend only after unlock, bi-monthly (every 60 days), time-locked to prevent dump
- *         - LP tokens: 100/month, expire end-of-month if not used, 50 to propose, 1 LP = 1 vote (weighted)
- *         - Produce allocation: 50% of all produce is allocated to the Iskon Temple (0x065daAC1da822B884B2B96BBD92b6C8e23A0Db3e)
- *         - PQC verifier: 0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92 (hybrid PQC verification happens in the MCU secure element)
- *         - PqcwotsVerifier: 0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588
- *         - Hybrid PQC: Falcon-512 / Dilithium3 + ECDSA secp256k1 with Biometric Template Binding.
- *           Biometric templates NEVER on-chain — stored only on MCU hard-locked inside Roomie humanoid robot.
- *           Only PQC public key stored on-chain for verification. Updateable via DESIGNATED_UPDATE_WALLET until revoked.
- *         - Update wallet: 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e can call setupRoomieRobotAndLock immediately
- *           after deploy and can update PQC key when hardware arrives. Revocable to fully immutable.
- *         - Hardcoded rules (USA grow, off-grid solar+battery+AWG, 100% USA food banks, eco packaging, animal welfare)
- *           are enforced by Roomie robots via bi-monthly MCU biometric authorization — cannot be bypassed on-chain.
- *         - Deploy: forge build + node deploy.js (WalletConnect + MetaMask on Arbitrum One) — no extra config needed.
+ *         - OBS token: 0x57f77AeD5605Be539C055A56fB267D38d794Ec4A (vault receives/holds/spends OBS)
+ *         - Bonding curve unlock: 5,000,000,000 DAI raised on OBS bonding curve (totalDaiCollected() then daiReserve())
+ *         - PQC WOTS verifier: 0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588 (on-chain hybrid PQC proof verification)
+ *         - Hybrid security: ECDSA tx sender authorization (robot/admin) AND on-chain PQC proof verification
+ *           against stored public key material. Biometric templates NEVER on-chain (MCU only).
+ *         - LP: 100/month, expires end of month (epoch) if not used, 50 to propose, 1 LP = 1 vote.
+ *         - Robot/admin setup updatable after deploy by 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e; revocable to immutable.
+ *         - Project/tranche model: 1 robot/PQC authorization per 60 days, budget-capped tranches, completion tracked.
+ *         - Zero-arg constructor. Deploy: forge build + node deploy.js (WalletConnect + MetaMask on Arbitrum One).
  */
 interface IERC20 {
     function transfer(address recipient, uint256 amount) external returns (bool);
@@ -28,14 +22,19 @@ interface IERC20 {
     function allowance(address owner, address spender) external view returns (uint256);
 }
 
+interface IPQCVerifier {
+    // Common verifier shapes; contract tries these via staticcall.
+    function verify(bytes32 digest, bytes calldata signature, bytes calldata publicKey) external view returns (bool);
+}
+
 contract USAVerticalGrowDAO {
-    // ── Core constants — immutable deployment facts ──
+    // ── Core constants — immutable deployment facts (spec hardcoded) ──
     uint256 public constant THRESHOLD_DAI = 5_000_000_000 * 1e18;
     address public constant OBS_TOKEN_ADDRESS = 0x57f77AeD5605Be539C055A56fB267D38d794Ec4A;
     address public constant DESIGNATED_UPDATE_WALLET = 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e;
-    address public constant ROBOT_ADMIN = 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e; // spec alias
+    address public constant ROBOT_ADMIN = 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e;
     address public constant ARBITRUM_DAI_ADDRESS = 0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1;
-    address public constant PQC_VERIFIER_ADDRESS = 0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588; // PQC WOTS verifier (spec)
+    address public constant PQC_VERIFIER_ADDRESS = 0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588;
     address public constant PQCWOTSWEB_VERIFIER_ADDRESS = 0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588;
     address public constant PQC_WOTS_VERIFIER = 0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588;
     address public constant ISKON_TEMPLE_ADDRESS = 0x065daAC1da822B884B2B96BBD92b6C8e23A0Db3e;
@@ -50,18 +49,17 @@ contract USAVerticalGrowDAO {
     uint256 public constant MAX_BIMONTHLY_BPS = 1000; // 10% of vault per 60 days (1000 bps = 10%)
     uint256 public constant MONTH_DURATION = 30 days;
 
-    // ── Immutable chain addresses ──
+    // ── Immutable chain addresses (hardcoded, zero-arg constructor) ──
     IERC20 public immutable arbitrumDAI;
     IERC20 public immutable obsToken;
     address public updateWallet;
     address public adminAddress;
 
     // ── Roomie Humanoid Robot + Hybrid PQC MCU ──
-    // Biometric templates are NEVER stored on-chain. They live only on the MCU hard-locked inside the Roomie robot,
-    // connected via secure hardware channel. Only the PQC public key is stored on-chain for verification.
-    // The PQC suite is hybrid: Falcon-512 / Dilithium3 (NIST PQC) + ECDSA secp256k1 for Arbitrum One compatibility,
-    // with biometric template binding inside the MCU secure element. Once DESIGNATED_UPDATE_WALLET revokes, this becomes
-    // permanently immutable — no further updates possible.
+    // Biometric templates are NEVER stored on-chain. They live only on the MCU hard-locked inside the Roomie robot.
+    // Only the PQC public key is stored on-chain for verification.
+    // Hybrid: Falcon-512 / Dilithium3 (NIST PQC) + ECDSA secp256k1, with biometric template binding inside MCU.
+    // Once DESIGNATED_UPDATE_WALLET revokes, this becomes permanently immutable.
     address public roomieBot;
     bytes public roomiePqcPublicKey;
     string public pqcAlgorithmSuite = "Hybrid Falcon-512 / Dilithium3 + ECDSA secp256k1 with Biometric Template Binding";
@@ -69,7 +67,7 @@ contract USAVerticalGrowDAO {
     bool public isRoomieLinked = false;
 
     // Vault disbursement throttling — math enforced on-chain, then robot re-enforces off-chain
-    uint256 public lastBiMonthlyAuthorization; // timestamp of last robot spending authorization
+    uint256 public lastBiMonthlyAuthorization;
     uint256 public totalDisbursedOBS;
 
     // ── Hardcoded mission & off-grid guarantees (enforced by robots post-unlock) ──
@@ -84,9 +82,7 @@ contract USAVerticalGrowDAO {
     string public constant GROW_METHOD = "Fully Off-Grid Vertical Grow with Biotech-Enhanced Food Crops - Nuclear-free, absolute ecological preservation";
     uint256 public constant NONPROFIT_ALLOCATION_PERCENT = 100;
     string public constant ALLOCATION_REGION = "USA";
-    // Hardcoded Ethical & Animal Welfare Rules — absolute, enforced by robots
     string public constant ANIMAL_WELFARE_RULE = "Strictly Prohibited: No animal killing, cruelty, or harm of any kind is permitted across any operations, facilities, or associated ventures under this DAO - safe for humanity and ecological preservation.";
-    // Hardcoded Whitelist of Approved Ingredients, Botanicals, and Animal Assets
     string public constant APPROVED_ASSETS_MANIFEST = "Jackfruit, Sweet potatoes, Cutie oranges, Rice, Kale, Spinach, Avocados, Kiwis, Limes, Lemons, Pineapple, Ashwagandha, Lion's mane, Portobello, Shiitake mushroom, Egg laying hens, Irish moss/chondrus crispus, Wheat, Watermelon, Banana, Cantaloupe, Mango, Watergen/carbonation and alkalizer, Alkaline water atmospheric generation, Monk fruit, Almonds/equipment to make almond milk, Cherries, Mandarins, Coconut, Pumpkin, Cinnamon, Ginger, Nutmeg, Cloves, Vanilla planifolia, Goats, Sheep, Potatoes, Tomatoes, Cacao, Red seaweed, Chickpeas, Apples, Grapes, Onion, Garlic, Capsicum annuum plant, Pepper, Cucumbers, Parsley, Chives, Molasses, Nannochloropsis oceanica, Spirulina (Cyanobacteria), Long pepper (Pippali), Black pepper, Haritaki, Bibhitaki, Amla, Cumin, Fennel, Coriander, Ajwain (carom seed), Mustard seed, Rock salt (medicinally), Neem, Turmeric, Guduchi, Manjistha, Kutki, Aloe vera, Triphala, Giloy (same as Guduchi), Daruharidra, Sariva, Ashwagandha, Brahmi, Shankhpushpi, Vacha (calamus), Jatamansi, Tagara, Tulsi, Mandukaparni (Gotu kola), Shatavari, Ghee-based herbal preparations, Bala (Sida cordifolia), Vidari kand, Licorice, Vasaka (Adhatoda), Haridra (turmeric), Kantakari, Bharangi, Nirgundi, Shallaki (Boswellia), Guggulu, Eranda (castor plant), Dashmoola group (10-root formula), Ashoka tree bark, Lodhra, Kumari (aloe vera), Dashmoola components, Sandalwood, Khadira (acacia), Haridra, Arjuna bark, Punarnava, Bhringraj, Amalaki (Amla), Gokshura, Shyonaka, Patala, Agnimantha, Gambhari";
     string public constant HARDCODED_GOAL = "All DAO treasury funds post 5B DAI bonding curve are used ONLY for: USA vertical grow, biotech food production, local food bank distribution, eco packaging, off-grid solar + battery + AWG - enforced by Roomie robots with bi-monthly MCU biometric authorization until project fully complete.";
 
@@ -107,21 +103,52 @@ contract USAVerticalGrowDAO {
         uint256 deadline;
         uint256 costPaid;
         bool executed;
+        uint256 projectId; // 0 = no project link
     }
     uint256 public proposalCount;
     mapping(uint256 => Proposal) public proposals;
     mapping(uint256 => mapping(address => bool)) public hasVotedOnProposal;
+
+    // ── Project / milestone / tranche model (on-chain, robot-enforced) ──
+    struct Project {
+        uint256 id;
+        string name;
+        uint256 totalBudgetOBS;
+        uint256 spentOBS;
+        uint256 trancheCount;
+        uint256 completedTranches;
+        bool completed;
+        bool exists;
+    }
+    struct Tranche {
+        uint256 amount;
+        string milestone;
+        bool spent;
+        uint256 spentAt;
+        address recipient;
+        uint256 proposalId; // governance proposal that approved this project/tranche plan
+    }
+    uint256 public projectCount;
+    mapping(uint256 => Project) public projects;
+    mapping(uint256 => mapping(uint256 => Tranche)) public projectTranches; // projectId => trancheIndex => Tranche
+    mapping(uint256 => uint256) public projectApprovedProposalId; // projectId => proposalId
 
     // ── Events ──
     event MemberJoined(address indexed member, uint256 timestamp);
     event LPtokensIssued(address indexed member, uint256 month, uint256 amount);
     event ProposalCreated(uint256 indexed proposalId, address indexed proposer, string description, uint256 deadline, uint256 costPaid);
     event Voted(uint256 indexed proposalId, address indexed voter, bool support, uint256 weight);
+    event ProposalExecuted(uint256 indexed proposalId, bool passed);
+    event ProjectRegistered(uint256 indexed projectId, string name, uint256 totalBudgetOBS, uint256 trancheCount);
+    event TrancheRegistered(uint256 indexed projectId, uint256 indexed trancheIndex, uint256 amount, string milestone);
+    event ProjectProposalLinked(uint256 indexed projectId, uint256 indexed proposalId);
     event RoomieRobotLinkedAndLocked(address indexed updateWallet, address indexed roomieRobot, bytes pqcPublicKey);
     event RoomiePqcKeyUpdated(address indexed updateWallet, address indexed roomieRobot, bytes newPqcPublicKey);
     event PermissionsRevoked(address indexed updateWallet);
     event VaultDeposit(address indexed from, address indexed token, uint256 amount);
     event BimonthlySpendingAuthorized(address indexed roomieBot, address indexed recipient, uint256 amount, string milestone, uint256 timestamp);
+    event TrancheSpent(uint256 indexed projectId, uint256 indexed trancheIndex, address indexed recipient, uint256 amount, string milestone);
+    event ProjectCompleted(uint256 indexed projectId);
     event OffGridMilestoneRecorded(uint256 amount, string utilityType);
     event YieldDistributed(uint256 amountKg, string foodBankLocation, string packagingType);
 
@@ -138,14 +165,12 @@ contract USAVerticalGrowDAO {
         _;
     }
 
-    constructor(address _arbitrumDAI, address _adminAddress) {
-        require(_arbitrumDAI != address(0), "Invalid DAI");
-        arbitrumDAI = IERC20(_arbitrumDAI);
+    constructor() {
+        arbitrumDAI = IERC20(ARBITRUM_DAI_ADDRESS);
         obsToken = IERC20(OBS_TOKEN_ADDRESS);
         updateWallet = DESIGNATED_UPDATE_WALLET;
-        adminAddress = _adminAddress;
+        adminAddress = DESIGNATED_UPDATE_WALLET;
     }
-
     // ── Membership + LP monthly issuance (100 LP/month, expires end-of-month, 50 to propose, 1:1 vote) ──
     function joinDAO() external {
         require(!members[msg.sender], "Already a member");
@@ -154,11 +179,7 @@ contract USAVerticalGrowDAO {
         _claimMonthlyLP(msg.sender);
     }
 
-    /**
-     * @notice Returns current rolling 30-day month id. LP balances expire when month rolls over.
-     * Using fixed 30-day periods for deterministic expiry on Arbitrum One.
-     * Equivalent to "end of month" expiry - unused LP from previous period returns 0 via getEffectiveLPBalance.
-     */
+    /// @notice Current rolling 30-day month id. LP balances expire when month rolls over.
     function _getCurrentMonth() public view returns (uint256) {
         return (block.timestamp / MONTH_DURATION) + 1;
     }
@@ -202,7 +223,8 @@ contract USAVerticalGrowDAO {
             againstVotes: 0,
             deadline: block.timestamp + (durationDays * 1 days),
             costPaid: PROPOSAL_COST,
-            executed: false
+            executed: false,
+            projectId: 0
         });
         emit ProposalCreated(proposalId, msg.sender, description, proposals[proposalId].deadline, PROPOSAL_COST);
     }
@@ -224,9 +246,34 @@ contract USAVerticalGrowDAO {
         emit Voted(proposalId, msg.sender, support, weight);
     }
 
-    // ── Bonding curve + vault ──
+    /// @notice Execute a proposal after voting ends. Passed = forVotes > againstVotes and forVotes > 0.
+    function executeProposal(uint256 proposalId) external {
+        Proposal storage p = proposals[proposalId];
+        require(p.id != 0, "Proposal not found");
+        require(block.timestamp >= p.deadline, "Voting not ended");
+        require(!p.executed, "Already executed");
+        p.executed = true;
+        bool passed = p.forVotes > p.againstVotes && p.forVotes > 0;
+        emit ProposalExecuted(proposalId, passed);
+        require(passed, "Proposal did not pass");
+    }
+
+    // ── Bonding curve + vault (real OBS bonding curve API) ──
+    /// @notice Reads DAI raised from OBS bonding curve: totalDaiCollected() then daiReserve().
+    function getBondingCurveDaiRaised() public view returns (uint256 raised) {
+        (bool ok, bytes memory ret) = OBS_TOKEN_ADDRESS.staticcall(abi.encodeWithSignature("totalDaiCollected()"));
+        if (ok && ret.length >= 32) {
+            return abi.decode(ret, (uint256));
+        }
+        (ok, ret) = OBS_TOKEN_ADDRESS.staticcall(abi.encodeWithSignature("daiReserve()"));
+        if (ok && ret.length >= 32) {
+            return abi.decode(ret, (uint256));
+        }
+        return 0;
+    }
+
     function checkFundsUnlocked() public view returns (bool) {
-        return arbitrumDAI.balanceOf(OBS_TOKEN_ADDRESS) >= THRESHOLD_DAI;
+        return getBondingCurveDaiRaised() >= THRESHOLD_DAI;
     }
 
     function getVaultOBSBalance() public view returns (uint256) {
@@ -237,33 +284,99 @@ contract USAVerticalGrowDAO {
         return arbitrumDAI.balanceOf(address(this));
     }
 
-    /**
-     * @notice Vault capability: anyone can deposit OBS tokens for DAO treasury.
-     * Funds remain locked until bonding curve hits 5B DAI and Roomie robot authorizes bimonthly spending.
-     */
+    /// @notice Vault receives and holds OBS tokens. Funds usable only after 5B DAI bonding curve unlock + robot/PQC auth.
     function depositOBS(uint256 amount) external {
         require(amount > 0, "Zero amount");
         require(obsToken.transferFrom(msg.sender, address(this), amount), "OBS transfer failed");
         emit VaultDeposit(msg.sender, OBS_TOKEN_ADDRESS, amount);
     }
+    // ── Project / milestone / tranche registration (on-chain budget + completion tracking) ──
+    function registerProject(
+        string calldata name,
+        uint256 totalBudgetOBS,
+        uint256[] calldata trancheAmounts,
+        string[] calldata trancheMilestones
+    ) external onlyUpdateWallet returns (uint256 projectId) {
+        require(bytes(name).length > 0, "Empty name");
+        require(totalBudgetOBS > 0, "Zero budget");
+        require(trancheAmounts.length > 0, "No tranches");
+        require(trancheAmounts.length == trancheMilestones.length, "Length mismatch");
+        uint256 sum;
+        projectId = ++projectCount;
+        Project storage p = projects[projectId];
+        p.id = projectId;
+        p.name = name;
+        p.totalBudgetOBS = totalBudgetOBS;
+        p.trancheCount = trancheAmounts.length;
+        p.exists = true;
+        for (uint256 i = 0; i < trancheAmounts.length; i++) {
+            require(trancheAmounts[i] > 0, "Zero tranche");
+            require(bytes(trancheMilestones[i]).length > 0, "Empty milestone");
+            sum += trancheAmounts[i];
+            projectTranches[projectId][i] = Tranche({
+                amount: trancheAmounts[i],
+                milestone: trancheMilestones[i],
+                spent: false,
+                spentAt: 0,
+                recipient: address(0),
+                proposalId: 0
+            });
+            emit TrancheRegistered(projectId, i, trancheAmounts[i], trancheMilestones[i]);
+        }
+        require(sum == totalBudgetOBS, "Tranche sum != budget");
+        emit ProjectRegistered(projectId, name, totalBudgetOBS, trancheAmounts.length);
+    }
 
-    function depositDAI(uint256 amount) external {
-        require(amount > 0, "Zero amount");
-        require(arbitrumDAI.transferFrom(msg.sender, address(this), amount), "DAI transfer failed");
-        emit VaultDeposit(msg.sender, ARBITRUM_DAI_ADDRESS, amount);
+    /// @notice Link an executed/passed proposal to a project (ties voting to spend authorization).
+    function linkProjectProposal(uint256 projectId, uint256 proposalId) external {
+        require(msg.sender == updateWallet || msg.sender == roomieBot, "Only admin or robot");
+        Project storage p = projects[projectId];
+        require(p.exists, "Project not found");
+        Proposal storage prop = proposals[proposalId];
+        require(prop.id != 0, "Proposal not found");
+        require(prop.executed, "Proposal not executed");
+        require(prop.forVotes > prop.againstVotes && prop.forVotes > 0, "Proposal not passed");
+        projectApprovedProposalId[projectId] = proposalId;
+        prop.projectId = projectId;
+        emit ProjectProposalLinked(projectId, proposalId);
+    }
+
+    function getProject(uint256 projectId) external view returns (
+        string memory name,
+        uint256 totalBudgetOBS,
+        uint256 spentOBS,
+        uint256 trancheCount,
+        uint256 completedTranches,
+        bool completed,
+        uint256 approvedProposalId
+    ) {
+        Project storage p = projects[projectId];
+        require(p.exists, "Project not found");
+        name = p.name;
+        totalBudgetOBS = p.totalBudgetOBS;
+        spentOBS = p.spentOBS;
+        trancheCount = p.trancheCount;
+        completedTranches = p.completedTranches;
+        completed = p.completed;
+        approvedProposalId = projectApprovedProposalId[projectId];
+    }
+
+    function getTranche(uint256 projectId, uint256 trancheIndex) external view returns (
+        uint256 amount,
+        string memory milestone,
+        bool spent,
+        uint256 spentAt,
+        address recipient
+    ) {
+        Project storage p = projects[projectId];
+        require(p.exists, "Project not found");
+        require(trancheIndex < p.trancheCount, "Tranche not found");
+        Tranche storage t = projectTranches[projectId][trancheIndex];
+        return (t.amount, t.milestone, t.spent, t.spentAt, t.recipient);
     }
 
     // ── Roomie Humanoid Robot + Hybrid PQC MCU management ──
-    /**
-     * @notice Link or update Roomie robot address and hybrid PQC public key.
-     * Callable ONLY by 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e immediately after deploy,
-     * before or after bonding curve unlock. The biometric templates stay ONLY on the MCU
-     * hard-locked inside the robot — never on-chain. Only the public key is stored here.
-     * Call this once at deploy with initial key, then update once hardware arrives, then
-     * caller should revoke to make immutable.
-     * Native Arbitrum One security (ECDSA secp256k1) + Hybrid PQC (Falcon-512/Dilithium3)
-     * are combined: EVM enforces ECDSA via msg.sender, robot enforces PQC + biometric off-chain.
-     */
+    /// @notice Link or update Roomie robot address and hybrid PQC public key. Only designated admin, revocable.
     function setupRoomieRobotAndLock(address roomieRobotAddress, bytes calldata _pqcPublicKey) external onlyUpdateWallet {
         require(roomieRobotAddress != address(0), "Invalid robot address");
         require(_pqcPublicKey.length > 0, "Invalid PQC public key");
@@ -276,11 +389,7 @@ contract USAVerticalGrowDAO {
         emit RoomieRobotLinkedAndLocked(updateWallet, roomieRobotAddress, _pqcPublicKey);
     }
 
-    /**
-     * @notice Update PQC public key when Roomie MCU hardware is received.
-     * Same access control as setupRoomieRobotAndLock. Allows updating the key
-     * once the physical hybrid PQC MCU with biometric templates is in hand.
-     */
+    /// @notice Update PQC public key when Roomie MCU hardware is received. Admin only, revocable.
     function updateRoomiePqcKey(bytes calldata _newPqcPublicKey) external onlyUpdateWallet {
         require(roomieBot != address(0), "Roomie not yet linked");
         require(_newPqcPublicKey.length > 0, "Invalid PQC public key");
@@ -289,134 +398,206 @@ contract USAVerticalGrowDAO {
         emit RoomiePqcKeyUpdated(updateWallet, roomieBot, _newPqcPublicKey);
     }
 
-    /**
-     * @notice Permanently revoke update permissions — makes Roomie link + PQC key immutable.
-     * Caller (0xaF570...) signs once to set final robot info, then signs this to burn update rights.
-     * After this, no address can ever update roomieBot or PQC key again.
-     */
+    /// @notice Alias for spec compatibility.
+    function updateDaoPqcPublicKey(bytes calldata _newPqcPublicKey) external onlyUpdateWallet {
+        require(roomieBot != address(0), "Roomie not yet linked");
+        require(_newPqcPublicKey.length > 0, "Invalid PQC public key");
+        require(_newPqcPublicKey.length <= 4096, "PQC key too large");
+        roomiePqcPublicKey = _newPqcPublicKey;
+        emit RoomiePqcKeyUpdated(updateWallet, roomieBot, _newPqcPublicKey);
+    }
+
+    /// @notice Permanently revoke update permissions — makes config immutable.
     function revokeAndUpdatePermissions() external onlyUpdateWallet {
         isImmutable = true;
         updateWallet = address(0);
         emit PermissionsRevoked(msg.sender);
     }
+    // ── Robot-enforced timed disbursement: 1 authorization per 60 days, project/tranche/budget/PQC enforced ──
 
-    // ── Robot-enforced timed disbursement: 1 authorization per 60 days, mathematically throttled ──
-    /**
-     * @notice Roomie robot authorizes bi-monthly spending from OBS vault.
-     * Enforced both on-chain (interval + bonding curve + % cap) and off-chain by robots:
-     * - Robot must authenticate via MCU biometric + PQC private key (off-chain). On-chain we verify
-     *   msg.sender == roomieBot and PQC public key is set — the actual PQC signature verification
-     *   happens inside the MCU secure element and via robot's attestation.
-     * - Only 1 call per 60 days — mathematically times out projects until fully complete.
-     * - Amount capped at 10% of vault per period to prevent instant dump / price crash and keep
-     *   buying pressure — funds stretch across entire project lifecycle.
-     * - Requires bonding curve 5B DAI unlocked.
-     * - Recipient/project must align with hardcoded rules (USA grow, food banks, eco packaging,
-     *   off-grid solar/AWG) — robots reject non-compliant spends even if voted.
-     * - Funds move directly from vault to recipient via OBS transfer.
-     */
-    function authorizeBimonthlySpending(address recipient, uint256 amount, string calldata projectMilestone) external onlyRoomieBot {
-        require(checkFundsUnlocked(), "Treasury locked: 5B DAI bonding curve threshold not met");
-        require(recipient != address(0), "Invalid recipient");
-        require(amount > 0, "Zero amount");
-        require(bytes(projectMilestone).length > 0, "Empty milestone");
-        // Time lock: 1 auth per 60 days, except first auth (lastBiMonthlyAuthorization == 0)
-        if (lastBiMonthlyAuthorization != 0) {
-            require(block.timestamp >= lastBiMonthlyAuthorization + BIMONTHLY_INTERVAL, "Bi-monthly throttle: wait 60 days");
-        }
-        uint256 vaultBal = getVaultOBSBalance();
-        require(vaultBal >= amount, "Insufficient vault OBS");
-        // Anti-dump cap: max 10% of vault per 60-day period
-        uint256 maxAllowed = (vaultBal * MAX_BIMONTHLY_BPS) / 10000;
-        // If vault is small, allow at least 1 token-equivalent to avoid dust lock
-        if (maxAllowed == 0 && vaultBal > 0) maxAllowed = vaultBal;
-        require(amount <= maxAllowed, "Exceeds bi-monthly cap: max 10% of vault per 60 days");
-
-        lastBiMonthlyAuthorization = block.timestamp;
-        totalDisbursedOBS += amount;
-
-        require(obsToken.transfer(recipient, amount), "OBS transfer failed");
-        emit BimonthlySpendingAuthorized(msg.sender, recipient, amount, projectMilestone, block.timestamp);
+    /// @notice Canonical: robot authorizes one project tranche every 60 days with on-chain PQC proof.
+    /// Hybrid: ECDSA (msg.sender == roomieBot) AND on-chain PQC signature verification against stored public key.
+    /// Biometric templates never on-chain (MCU only). Enforces 5B DAI unlock, 60-day interval, budget, completion.
+    function authorizeProjectTranche(
+        uint256 projectId,
+        uint256 trancheIndex,
+        address recipient,
+        bytes calldata pqcSignature
+    ) external onlyRoomieBot {
+        _authorizeProjectTranche(projectId, trancheIndex, recipient, pqcSignature);
     }
 
-    /**
-     * @notice Same as authorizeBimonthlySpending but requires on-chain PQC proof verification.
-     * Hybrid security: msg.sender must be the linked Roomie robot (ECDSA/native Arbitrum) AND
-     * the PQC signature must verify against the on-chain stored PQC public key via the PQC WOTS verifier.
-     * Biometric templates never touch chain (MCU only); only public key is stored on-chain.
-     */
-    function authorizeBimonthlySpendingWithPqcProof(address recipient, uint256 amount, string calldata projectMilestone, bytes calldata pqcSignature) external onlyRoomieBot {
+    function _authorizeProjectTranche(
+        uint256 projectId,
+        uint256 trancheIndex,
+        address recipient,
+        bytes calldata pqcSignature
+    ) internal {
         require(pqcSignature.length > 0, "Missing PQC proof");
         require(checkFundsUnlocked(), "Treasury locked: 5B DAI bonding curve threshold not met");
         require(recipient != address(0), "Invalid recipient");
-        require(amount > 0, "Zero amount");
-        require(bytes(projectMilestone).length > 0, "Empty milestone");
+
+        Project storage p = projects[projectId];
+        require(p.exists, "Project not found");
+        require(!p.completed, "Project already completed");
+        require(trancheIndex < p.trancheCount, "Tranche not found");
+        require(trancheIndex == p.completedTranches, "Must authorize next tranche in order");
+
+        // Governance tie-in: project must have an executed, passed proposal linked
+        uint256 approvedProposal = projectApprovedProposalId[projectId];
+        require(approvedProposal != 0, "Project has no approved proposal");
+        Proposal storage prop = proposals[approvedProposal];
+        require(prop.executed && prop.forVotes > prop.againstVotes && prop.forVotes > 0, "Linked proposal not passed");
+
+        Tranche storage t = projectTranches[projectId][trancheIndex];
+        require(!t.spent, "Tranche already spent");
+        require(t.amount > 0, "Zero tranche amount");
+        require(p.spentOBS + t.amount <= p.totalBudgetOBS, "Exceeds project budget");
+
+        // 60-day throttle: 1 authorization per 60 days (first allowed immediately after unlock/setup)
         if (lastBiMonthlyAuthorization != 0) {
             require(block.timestamp >= lastBiMonthlyAuthorization + BIMONTHLY_INTERVAL, "Bi-monthly throttle: wait 60 days");
         }
+
         uint256 vaultBal = getVaultOBSBalance();
-        require(vaultBal >= amount, "Insufficient vault OBS");
+        require(vaultBal >= t.amount, "Insufficient vault OBS");
         uint256 maxAllowed = (vaultBal * MAX_BIMONTHLY_BPS) / 10000;
         if (maxAllowed == 0 && vaultBal > 0) maxAllowed = vaultBal;
-        require(amount <= maxAllowed, "Exceeds bi-monthly cap: max 10% of vault per 60 days");
+        require(t.amount <= maxAllowed, "Exceeds bi-monthly cap: max 10% of vault per 60 days");
 
-        bytes32 authDigest = keccak256(abi.encode(
-            block.chainid,
-            address(this),
-            msg.sender,
-            recipient,
-            amount,
-            projectMilestone,
-            lastBiMonthlyAuthorization,
-            roomiePqcPublicKey
-        ));
-        require(_verifyRobotPqcSignature(authDigest, pqcSignature), "Invalid PQC proof");
+        // On-chain PQC proof verification (hybrid)
+        bytes32 digest = getProjectTrancheAuthDigest(projectId, trancheIndex, recipient, t.amount, t.milestone);
+        require(_verifyRobotPqcSignature(digest, pqcSignature), "Invalid PQC proof");
 
+        // Effects
         lastBiMonthlyAuthorization = block.timestamp;
-        totalDisbursedOBS += amount;
+        totalDisbursedOBS += t.amount;
+        p.spentOBS += t.amount;
+        p.completedTranches += 1;
+        t.spent = true;
+        t.spentAt = block.timestamp;
+        t.recipient = recipient;
+        t.proposalId = approvedProposal;
+        if (p.completedTranches == p.trancheCount || p.spentOBS == p.totalBudgetOBS) {
+            p.completed = true;
+            emit ProjectCompleted(projectId);
+        }
 
-        require(obsToken.transfer(recipient, amount), "OBS transfer failed");
-        emit BimonthlySpendingAuthorized(msg.sender, recipient, amount, projectMilestone, block.timestamp);
+        // Interaction: OBS vault transfer
+        require(obsToken.transfer(recipient, t.amount), "OBS transfer failed");
+        emit BimonthlySpendingAuthorized(msg.sender, recipient, t.amount, t.milestone, block.timestamp);
+        emit TrancheSpent(projectId, trancheIndex, recipient, t.amount, t.milestone);
     }
 
-    /// @notice View helper: digest used for PQC robot spending authorization.
-    function getRobotSpendAuthDigest(address recipient, uint256 amount, string calldata projectMilestone) external view returns (bytes32) {
+    /// @notice Digest used for PQC robot spending authorization (binds project/tranche/recipient/amount/milestone/timing/key).
+    function getProjectTrancheAuthDigest(
+        uint256 projectId,
+        uint256 trancheIndex,
+        address recipient,
+        uint256 amount,
+        string memory projectMilestone
+    ) public view returns (bytes32) {
         return keccak256(abi.encode(
             block.chainid,
             address(this),
             roomieBot,
+            projectId,
+            trancheIndex,
             recipient,
             amount,
-            projectMilestone,
+            keccak256(bytes(projectMilestone)),
             lastBiMonthlyAuthorization,
-            roomiePqcPublicKey
+            keccak256(roomiePqcPublicKey)
         ));
+    }
+
+    /// @notice Compatibility name: requires on-chain PQC proof and matches a registered project tranche.
+    /// Prefer authorizeProjectTranche(projectId,trancheIndex,recipient,pqcSignature).
+    function authorizeBimonthlySpendingWithPqcProof(
+        address recipient,
+        uint256 amount,
+        string calldata projectMilestone,
+        bytes calldata pqcSignature
+    ) external onlyRoomieBot {
+        (uint256 projectId, uint256 trancheIndex) = _findMatchingNextTranche(recipient, amount, projectMilestone);
+        _authorizeProjectTranche(projectId, trancheIndex, recipient, pqcSignature);
+    }
+
+    /// @notice Legacy no-proof name kept for ABI but closed (no bypass). Hybrid PQC proof is mandatory.
+    function authorizeBimonthlySpending(address, uint256, string calldata) external view onlyRoomieBot {
+        revert("PQC proof required: use authorizeProjectTranche or authorizeBimonthlySpendingWithPqcProof");
+    }
+
+    function _findMatchingNextTranche(address recipient, uint256 amount, string calldata projectMilestone)
+        internal
+        view
+        returns (uint256 projectId, uint256 trancheIndex)
+    {
+        bytes32 mHash = keccak256(bytes(projectMilestone));
+        for (uint256 pid = 1; pid <= projectCount; pid++) {
+            Project storage p = projects[pid];
+            if (!p.exists || p.completed) continue;
+            uint256 ti = p.completedTranches;
+            if (ti >= p.trancheCount) continue;
+            Tranche storage t = projectTranches[pid][ti];
+            if (t.spent) continue;
+            if (t.amount == amount && keccak256(bytes(t.milestone)) == mHash) {
+                // recipient is not stored in tranche pre-spend; binding happens in digest
+                recipient; // silence unused warning (recipient bound by caller + digest)
+                return (pid, ti);
+            }
+        }
+        revert("No matching active tranche");
+    }
+    /// @notice Backward-compatible digest helper (legacy 3-arg). For new flows use getProjectTrancheAuthDigest.
+    function getRobotSpendAuthDigest(address recipient, uint256 amount, string calldata projectMilestone) external view returns (bytes32) {
+        // Best-effort: return digest for the matching next tranche if exists, else zero-context digest.
+        bytes32 mHash = keccak256(bytes(projectMilestone));
+        for (uint256 pid = 1; pid <= projectCount; pid++) {
+            Project storage p = projects[pid];
+            if (!p.exists || p.completed) continue;
+            uint256 ti = p.completedTranches;
+            if (ti >= p.trancheCount) continue;
+            Tranche storage t = projectTranches[pid][ti];
+            if (!t.spent && t.amount == amount && keccak256(bytes(t.milestone)) == mHash) {
+                return getProjectTrancheAuthDigest(pid, ti, recipient, amount, projectMilestone);
+            }
+        }
+        return keccak256(abi.encode(block.chainid, address(this), roomieBot, recipient, amount, keccak256(bytes(projectMilestone)), lastBiMonthlyAuthorization, keccak256(roomiePqcPublicKey)));
     }
 
     function _verifyRobotPqcSignature(bytes32 digest, bytes calldata signature) internal view returns (bool) {
         bytes memory pk = roomiePqcPublicKey;
-        if (pk.length == 0) return false;
+        if (pk.length == 0 || signature.length == 0) return false;
+
         // Primary: verify(bytes32,bytes,bytes) -> bool
         (bool ok, bytes memory ret) = PQC_WOTS_VERIFIER.staticcall(
             abi.encodeWithSignature("verify(bytes32,bytes,bytes)", digest, signature, pk)
         );
         if (ok && ret.length >= 32) {
-            uint256 v = abi.decode(ret, (uint256));
-            return v == 1;
+            if (abi.decode(ret, (bool))) return true;
         }
-        // Fallback: verify(bytes,bytes,bytes)
+        // Fallback: verify(bytes32,bytes,bytes32) -> bool (pk hash)
+        bytes32 pkHash = keccak256(pk);
+        (ok, ret) = PQC_WOTS_VERIFIER.staticcall(
+            abi.encodeWithSignature("verify(bytes32,bytes,bytes32)", digest, signature, pkHash)
+        );
+        if (ok && ret.length >= 32) {
+            if (abi.decode(ret, (bool))) return true;
+        }
+        // Fallback: verify(bytes,bytes,bytes) -> bool
         (ok, ret) = PQC_WOTS_VERIFIER.staticcall(
             abi.encodeWithSignature("verify(bytes,bytes,bytes)", abi.encodePacked(digest), signature, pk)
         );
         if (ok && ret.length >= 32) {
-            return abi.decode(ret, (uint256)) == 1;
+            if (abi.decode(ret, (bool))) return true;
         }
-        // Fallback: verify(address,bytes32,bytes,bytes)
+        // Fallback: verify(address,bytes32,bytes,bytes) -> bool
         (ok, ret) = PQC_WOTS_VERIFIER.staticcall(
             abi.encodeWithSignature("verify(address,bytes32,bytes,bytes)", address(this), digest, signature, pk)
         );
         if (ok && ret.length >= 32) {
-            return abi.decode(ret, (uint256)) == 1;
+            if (abi.decode(ret, (bool))) return true;
         }
         return false;
     }
@@ -434,23 +615,17 @@ contract USAVerticalGrowDAO {
         return (HARDCODED_GOAL, OFFGRID_POWER, WATER_GENERATION, FOOD_ALLOCATION_REGION, PACKAGING_TYPE, GROW_METHOD, ANIMAL_WELFARE_RULE);
     }
 
-    /**
-     * @notice Produce allocation: 50% of all produce goes to the Iskon Temple contract
-     * (0x065daAC1da822B884B2B96BBD92b6C8e23A0Db3e); the remaining 50% goes to USA local food banks.
-     * Enforced by Roomie robots (bi-monthly MCU biometric authorization) against the hardcoded rules.
-     */
     function getProduceAllocationToIskon() external pure returns (address iskonTemple, uint256 percent) {
         return (ISKON_TEMPLE_ADDRESS, PRODUCE_ALLOCATION_TO_ISKON_PERCENT);
     }
 
     function isCompliantWithHardcodedRules(string calldata /* description */) external pure returns (bool) {
-        // Formal compliance is enforced by Roomie robots off-chain against the hardcoded constants above.
-        // Robots reject any proposal/milestone that violates: off-grid, 100% USA, eco packaging, animal welfare, approved assets.
-        // On-chain we return true to keep governance permissionless; robot's bi-monthly authorization is the final gate.
+        // Formal compliance is enforced by Roomie robots off-chain against hardcoded constants above.
+        // On-chain: robot's bi-monthly PQC authorization + project/tranche/proposal gates are the final spend gate.
         return true;
     }
 
-    // Compatibility helpers retained from earlier deployment
+    // Compatibility helpers retained from earlier deployment (no fund movement)
     function recordOffGridFunding(uint256 _amount, string calldata _utilityType) external {
         require(msg.sender == adminAddress || msg.sender == roomieBot, "Only admin or robot");
         totalDisbursedOBS += 0; // no-op accounting hook

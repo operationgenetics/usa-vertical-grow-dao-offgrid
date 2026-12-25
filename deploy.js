@@ -98,12 +98,11 @@ async function main() {
     }
 
     // Hardcoded deployment parameters (no user input needed)
-    const arbitrumDAIAddress = "0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1";
     const gasLimit = 5000000; // paid in Arbitrum One ETH
 
     console.log("\nDeploying USAVerticalGrowDAO to Arbitrum One...");
     console.log("Hardcoded gas limit:", gasLimit, "(paid in Arbitrum One ETH)");
-    console.log("Hardcoded constructor args: arbitrumDAI =", arbitrumDAIAddress, ", admin =", deployerAddress);
+    console.log("Constructor args: none (zero-arg; all addresses hardcoded in contract)");
     console.log("\nSending contract deployment transaction (approve gas payment in MetaMask)...");
 
     const factory = new ethers.ContractFactory(
@@ -112,7 +111,7 @@ async function main() {
         signer
     );
 
-    const contract = await factory.deploy(arbitrumDAIAddress, deployerAddress, { gasLimit });
+    const contract = await factory.deploy({ gasLimit });
 
     const txResponse = contract.deploymentTransaction();
     console.log("Transaction Hash:", txResponse.hash);
@@ -127,8 +126,7 @@ async function main() {
     console.log("============================================\n");
     console.log("Hardcoded in contract:");
     console.log("  OBS token:           0x57f77AeD5605Be539C055A56fB267D38d794Ec4A");
-    console.log("  PqcwotsVerifier:     0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588");
-    console.log("  PQC verifier:        0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92");
+    console.log("  PQC WOTS verifier:   0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588 (hardcoded, on-chain verify)");
     console.log("  Iskon Temple (50%):  0x065daAC1da822B884B2B96BBD92b6C8e23A0Db3e");
     console.log("  Update wallet:       0xaF570ce3b32D765b1236635B0f541a7487A1fB8e");
     console.log("  Arbitrum DAI:        0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1");
